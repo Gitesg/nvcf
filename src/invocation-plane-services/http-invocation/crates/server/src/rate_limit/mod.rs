@@ -58,6 +58,10 @@ pub enum LimitResult {
     Limited,
 }
 
+const INITIAL_RETRY_DELAY: Duration = Duration::from_millis(250);
+const MAX_RETRY_DELAY: Duration = Duration::from_secs(5);
+const CONNECTION_RETRY_TIMEOUT: Duration = Duration::from_secs(30);
+
 #[derive(Eq, PartialEq, Hash, Debug)]
 struct RateLimitCacheKey {
     client_auth_subject: String,
@@ -73,7 +77,7 @@ async fn connect_with_retry(
     retry_timeout: Duration,
 ) -> anyhow::Result<tonic::transport::Channel> {
     let deadline = tokio::time::Instant::now() + retry_timeout;
-    let mut delay = Duration::from_millis(250);
+    let mut delay = INITIAL_RETRY_DELAY;
 
     loop {
         let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
@@ -124,7 +128,7 @@ async fn connect_with_retry(
                 );
 
                 tokio::time::sleep(delay.min(remaining)).await;
-                delay = (delay * 2).min(Duration::from_secs(5));
+                delay = (delay * 2).min(MAX_RETRY_DELAY);
             }
         }
     }
@@ -148,7 +152,7 @@ impl RateLimitService {
         tracing::info!("connecting to nvcf rate limiter {}", rate_limit_address);
 
         let channel = if rate_limit_enabled {
-            connect_with_retry(grpc_config, rate_limit_address, Duration::from_secs(30)).await?
+            connect_with_retry(grpc_config, rate_limit_address, CONNECTION_RETRY_TIMEOUT).await?
         } else {
             grpc_config.build_grpc_channel_lazy(rate_limit_address)?
         };
